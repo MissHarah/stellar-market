@@ -1852,7 +1852,13 @@ impl DisputeContract {
             }
 
             // Double-rate reputation slash to deter frivolous appeals (only when escrow succeeded).
-            if escrow_ok {
+            // Compromise outcomes (RefundBoth / RefundSplit) have no clear loser: the appellant
+            // may have improved on the original ruling, so they are not slashed.
+            let is_compromise = matches!(
+                resolution,
+                DisputeResolution::RefundBoth | DisputeResolution::RefundSplit(_)
+            );
+            if escrow_ok && !is_compromise {
                 if let Some(reputation_contract) = env
                     .storage()
                     .instance()
