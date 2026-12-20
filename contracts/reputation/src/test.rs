@@ -5192,3 +5192,111 @@ fn test_approve_admin_action_proposal_0_after_execution_reports_proposal_not_fou
         Err(Ok(ReputationError::Unauthorized))
     );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #1976 / #1977 — multi-sig payload failures are not `NotAdmin`, and a duplicate
+// `AddSigner` is an error rather than a silent "executed" no-op
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn test_add_signer_duplicate_errors_and_is_not_executed() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    let signer2 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone(), signer2.clone()], &1, &0);
+
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::AddSigner(signer2)),
+        Err(Ok(ReputationError::SignerAlreadyExists))
+    );
+
+    // A new signer is still added normally.
+    let signer3 = Address::generate(&env);
+    client.propose_admin_action(&signer1, &AdminAction::AddSigner(signer3));
+}
+
+#[test]
+fn test_remove_signer_unknown_reports_signer_not_found() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    let signer2 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone(), signer2], &1, &0);
+
+    let stranger = Address::generate(&env);
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::RemoveSigner(stranger)),
+        Err(Ok(ReputationError::SignerNotFound))
+    );
+}
+
+#[test]
+fn test_remove_signer_below_threshold_reports_invalid_threshold() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    let signer2 = Address::generate(&env);
+    // Two signers, threshold 1: proposing executes inline. Raise the threshold
+    // to 2 first, then try to remove one of the two signers.
+    client.initialize(&vec![&env, signer1.clone(), signer2.clone()], &1, &0);
+    client.propose_admin_action(&signer1, &AdminAction::ChangeThreshold(2));
+    let proposal_id =
+        client.propose_admin_action(&signer1, &AdminAction::RemoveSigner(signer2.clone()));
+    assert_eq!(
+        client.try_approve_admin_action(&signer2, &proposal_id),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+}
+
+#[test]
+fn test_change_threshold_out_of_range_reports_invalid_threshold() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone()], &1, &0);
+
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::ChangeThreshold(0)),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::ChangeThreshold(5)),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+}
+
+#[test]
+fn test_rotate_signer_unknown_reports_signer_not_found() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone()], &1, &0);
+
+    let stranger = Address::generate(&env);
+    let replacement = Address::generate(&env);
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::RotateSigner(stranger, replacement)),
+        Err(Ok(ReputationError::SignerNotFound))
+    );
+}

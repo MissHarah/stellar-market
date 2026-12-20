@@ -179,6 +179,21 @@ pub enum ReputationError {
     /// `BelowMinStake`, which callers read as "raise your stake", not "fix the
     /// claim amount" (issue #1548).
     InvalidClaimAmount = 32,
+    /// A multi-sig `RemoveSigner` or `RotateSigner` proposal names an address
+    /// that is not a registered signer. The caller *is* an authorized signer;
+    /// the proposal payload is what is wrong. This used to report `NotAdmin`
+    /// (issue #1976). Matches escrow's `SignerNotFound`.
+    SignerNotFound = 33,
+    /// A multi-sig proposal would leave the signer set unable to meet its
+    /// threshold: `ChangeThreshold` of 0 or above the signer count, or a
+    /// `RemoveSigner` that drops the signer count below the current threshold.
+    /// This used to report `NotAdmin` (issue #1976). Matches escrow's
+    /// `InvalidThreshold`.
+    InvalidThreshold = 34,
+    /// A multi-sig `AddSigner` proposal names an address that is already a
+    /// signer. It used to do nothing and still be marked executed, so signers
+    /// could not tell it apart from a real change (issue #1977).
+    SignerAlreadyExists = 35,
 }
 
 #[contracttype]
@@ -355,7 +370,11 @@ pub enum AdminAction {
     SetRateLimit(u32),
     SetReferralBonus(u64),
     SetDecayRate(u32),
-    SlashStake(Address, u64, u64), // loser, job_id, amount
+    /// `(loser, job_id, amount)`. Subtracts `amount` from the loser's reputation
+    /// score only, exactly like `slash_reputation`. It does **not** touch
+    /// `StakeBalance` or move any tokens: the loser's locked stake remains
+    /// recoverable through `claim_stake` after the lockup (issue #1981).
+    SlashStake(Address, u64, u64),
     AddSigner(Address),
     RemoveSigner(Address),
     ChangeThreshold(u32),
@@ -1895,12 +1914,15 @@ impl ReputationContract {
                     .instance()
                     .get(&DataKey::MultiSigSigners)
                     .unwrap();
-                if !signers.iter().any(|s| s == signer) {
-                    signers.push_back(signer);
-                    env.storage()
-                        .instance()
-                        .set(&DataKey::MultiSigSigners, &signers);
+                // A duplicate is a payload error, not a no-op: returning here
+                // keeps the proposal from being marked executed (issue #1977).
+                if signers.iter().any(|s| s == signer) {
+                    return Err(ReputationError::SignerAlreadyExists);
                 }
+                signers.push_back(signer);
+                env.storage()
+                    .instance()
+                    .set(&DataKey::MultiSigSigners, &signers);
             }
             AdminAction::RemoveSigner(signer) => {
                 let mut signers: Vec<Address> = env
@@ -1916,14 +1938,14 @@ impl ReputationContract {
 
                 if let Some(idx) = signers.iter().position(|s| s == signer) {
                     if signers.len() <= threshold {
-                        return Err(ReputationError::NotAdmin);
+                        return Err(ReputationError::InvalidThreshold);
                     }
                     signers.remove(idx as u32);
                     env.storage()
                         .instance()
                         .set(&DataKey::MultiSigSigners, &signers);
                 } else {
-                    return Err(ReputationError::NotAdmin);
+                    return Err(ReputationError::SignerNotFound);
                 }
             }
             AdminAction::ChangeThreshold(new_threshold) => {
@@ -1933,7 +1955,7 @@ impl ReputationContract {
                     .get(&DataKey::MultiSigSigners)
                     .unwrap();
                 if new_threshold == 0 || new_threshold > signers.len() {
-                    return Err(ReputationError::NotAdmin);
+                    return Err(ReputationError::InvalidThreshold);
                 }
                 env.storage()
                     .instance()
@@ -1951,7 +1973,7 @@ impl ReputationContract {
                         .instance()
                         .set(&DataKey::MultiSigSigners, &signers);
                 } else {
-                    return Err(ReputationError::NotAdmin);
+                    return Err(ReputationError::SignerNotFound);
                 }
             }
             AdminAction::SetDecayRate(rate) => {
@@ -1963,6 +1985,10 @@ impl ReputationContract {
                 }
                 env.storage().instance().set(&DataKey::DecayRate, &rate);
             }
+            // Reputation-only penalty, the same effect as `slash_reputation`.
+            // It never reads or writes `DataKey::StakeBalance`, so the loser's
+            // locked token stake is untouched and stays claimable through
+            // `claim_stake` once the lockup elapses (issue #1981).
             AdminAction::SlashStake(loser, job_id, amount) => {
                 let rep_key = DataKey::Reputation(loser.clone());
                 let mut reputation: UserReputation = env
