@@ -3942,6 +3942,13 @@ impl EscrowContract {
             if milestone.amount <= 0 {
                 return Err(EscrowError::InvalidMilestone);
             }
+            // Milestone ids must be unique within a proposal; a repeated id would make
+            // the old-to-new mapping ambiguous during accept_revision.
+            for other in new_milestones.iter().skip(i + 1) {
+                if other.id == milestone.id {
+                    return Err(EscrowError::InvalidMilestone);
+                }
+            }
             if milestone.deadline <= current_timestamp {
                 return Err(EscrowError::MilestoneDeadlineInPast);
             }
@@ -4092,10 +4099,16 @@ impl EscrowContract {
             if disbursed <= 0 {
                 continue;
             }
-            let still_covered = proposal
+            // Require a strict 1:1 mapping: exactly one proposed entry for this id,
+            // and that entry must still cover what has already been paid out.
+            let mut matches = proposal
                 .new_milestones
                 .iter()
-                .any(|m| m.id == old_milestone.id && m.amount >= disbursed);
+                .filter(|m| m.id == old_milestone.id);
+            let still_covered = match (matches.next(), matches.next()) {
+                (Some(m), None) => m.amount >= disbursed,
+                _ => false,
+            };
             if !still_covered {
                 return Err(EscrowError::RevisionBelowDisbursedAmount);
             }
