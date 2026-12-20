@@ -120,9 +120,9 @@ If your endpoint does not return a `2xx` status, StellarMarket retries the deliv
 |---------|------------------------------|
 | 2nd     | 30 seconds |
 | 3rd     | 2 minutes |
-| (final) | 10 minutes |
+| 4th (final) | 10 minutes |
 
-After 3 failed attempts the delivery is marked `failed` and no further retries occur.
+Delivery makes 4 attempts in total: 1 initial attempt plus 3 retries. After the 4th failed attempt the delivery is marked `failed` and no further retries occur.
 
 ## Deleting a Webhook
 
