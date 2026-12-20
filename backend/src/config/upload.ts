@@ -12,6 +12,16 @@ export const ALLOWED_MIME_TYPES = [
   "application/zip", // ZIP
 ];
 
+// Legacy MIME aliases that some clients send for the same format. They are mapped to the
+// canonical type before any check, so the stored type and the signature check agree.
+const MIME_TYPE_ALIASES: Record<string, string> = {
+  "application/x-zip-compressed": "application/zip",
+};
+
+export function normalizeMimeType(mimeType: string): string {
+  return MIME_TYPE_ALIASES[mimeType] ?? mimeType;
+}
+
 // Max file size: 10MB
 export const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -66,13 +76,14 @@ const storage = multer.diskStorage({
 });
 
 // File filter for validation
-const fileFilter = (
+export const fileFilter = (
   req: Express.Request,
   file: Express.Multer.File,
   cb: multer.FileFilterCallback,
 ) => {
-  // Check MIME type
-  if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+  // Check MIME type after normalising legacy aliases (e.g. application/x-zip-compressed)
+  const mimetype = normalizeMimeType(file.mimetype);
+  if (!ALLOWED_MIME_TYPES.includes(mimetype)) {
     return cb(
       new Error(
         `Invalid file type. Allowed types: PDF, JPG, PNG, MP4, ZIP`,
@@ -80,6 +91,7 @@ const fileFilter = (
     );
   }
 
+  file.mimetype = mimetype;
   cb(null, true);
 };
 
