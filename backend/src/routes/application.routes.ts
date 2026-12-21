@@ -97,8 +97,12 @@ router.post(
 
     // Broadcast application-count patch so job feed cards update without a full re-fetch.
     const applicationCount = await prisma.application.count({ where: { jobId } });
-    const { getIo } = await import("../socket");
-    getIo().emit("job:updated", { id: jobId, _count: { applications: applicationCount } });
+    try {
+      const { getIo } = await import("../socket");
+      getIo().emit("job:updated", { id: jobId, _count: { applications: applicationCount } });
+    } catch {
+      // Socket not initialized (e.g., in tests)
+    }
 
     res.status(201).json(application);
   }),

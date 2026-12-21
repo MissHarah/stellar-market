@@ -1,5 +1,5 @@
 export function logError(error: Error, context?: string) {
-  console.error(`[${context ?? "Error"}]:`, error);
+  console.error(`[${context ?? "unknown"}]:`, error);
 
   if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_SENTRY_DSN) {
     try {

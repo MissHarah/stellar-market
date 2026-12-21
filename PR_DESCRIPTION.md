@@ -1,5 +1,5 @@
 Closes #945
-Closes #947
+Closes #947 
 Closes #946
 Closes #972
 Closes #1214
