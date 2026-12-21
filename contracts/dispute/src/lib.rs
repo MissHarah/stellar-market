@@ -66,6 +66,10 @@ pub enum DisputeError {
     EvidenceCapReached = 28,
     DuplicateEvidence = 29,
     InvalidVoteChoice = 30,
+    /// A second owner tried to delegate to a delegate that already has an active
+    /// `DelegationOwner` entry for this job.  Each delegate may represent at most
+    /// one owner per dispute.
+    DelegateAlreadyOwned = 31,
 }
 
 #[contracttype]
@@ -2228,10 +2232,18 @@ impl DisputeContract {
             }
         }
 
+        // Guard against two different owners delegating to the same address for the
+        // same job.  Without this check the second `delegate_vote` would silently
+        // overwrite `DelegationOwner(delegate, job_id)`, cutting the first owner out
+        // of any `cast_vote` stake resolution.
+        let owner_key = DataKey::DelegationOwner(delegate.clone(), job_id);
+        if env.storage().persistent().has(&owner_key) {
+            return Err(DisputeError::DelegateAlreadyOwned);
+        }
+
         env.storage().persistent().set(&del_key, &delegate);
         bump_vote_delegation_ttl(&env, &owner, job_id);
 
-        let owner_key = DataKey::DelegationOwner(delegate.clone(), job_id);
         env.storage().persistent().set(&owner_key, &owner);
         bump_delegation_owner_ttl(&env, &delegate, job_id);
 
@@ -2505,6 +2517,88 @@ impl DisputeContract {
         }
 
         dispute.status = resolution_to_status(&resolution);
+
+        // Re-apply the reputation penalty that was skipped when the original
+        // escrow call failed (#1973).  `internal_resolve` applies this in the
+        // same invocation as the escrow call; a failed escrow returns early
+        // before it, so the retry must apply it here once the escrow succeeds.
+        if let Some(reputation_contract) = env
+            .storage()
+            .instance()
+            .get::<DataKey, Address>(&DataKey::ReputationContract)
+        {
+            match &resolution {
+                DisputeResolution::MaliciousFiling => {
+                    // Initiator filed a malicious dispute — apply the dedicated outcome.
+                    let outcome = reputation::DisputeOutcome::MaliciousFiling;
+                    let _ = env.try_invoke_contract::<(), soroban_sdk::Error>(
+                        &reputation_contract,
+                        &Symbol::new(&env, "apply_dispute_outcome"),
+                        vec![
+                            &env,
+                            dispute.initiator.clone().into_val(&env),
+                            outcome.into_val(&env),
+                        ],
+                    );
+                }
+                DisputeResolution::Escalate => {
+                    // Escalation settles nothing; no reputation change.
+                }
+                _ => {
+                    // Normal resolution: slash the loser's score.
+                    let loser = match &resolution {
+                        DisputeResolution::ClientWins => dispute.freelancer.clone(),
+                        DisputeResolution::FreelancerWins => dispute.client.clone(),
+                        DisputeResolution::RefundBoth
+                        | DisputeResolution::RefundSplit(_)
+                        | DisputeResolution::SplitAward(_) => dispute.initiator.clone(),
+                        DisputeResolution::MaliciousFiling
+                        | DisputeResolution::Escalate => unreachable!(),
+                    };
+
+                    let slash_bps: u32 = env
+                        .storage()
+                        .instance()
+                        .get(&DataKey::ReputationSlashBps)
+                        .unwrap_or(DEFAULT_REPUTATION_SLASH_BPS);
+
+                    let current_score = env
+                        .try_invoke_contract::<reputation::UserReputation, soroban_sdk::Error>(
+                            &reputation_contract,
+                            &Symbol::new(&env, "get_reputation"),
+                            vec![&env, loser.clone().into_val(&env)],
+                        )
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .map(|r| r.total_score)
+                        .unwrap_or(0);
+
+                    let mut slash_amount: u64 =
+                        (current_score.saturating_mul(slash_bps as u64)) / 10_000;
+                    if slash_amount == 0 && current_score > 0 {
+                        slash_amount = 1;
+                    }
+
+                    let reason = String::from_str(&env, "dispute_lost");
+                    let _ = env.try_invoke_contract::<(), soroban_sdk::Error>(
+                        &reputation_contract,
+                        &Symbol::new(&env, "slash_reputation"),
+                        vec![
+                            &env,
+                            loser.clone().into_val(&env),
+                            dispute.job_id.into_val(&env),
+                            slash_amount.into_val(&env),
+                            reason.into_val(&env),
+                        ],
+                    );
+
+                    env.events().publish(
+                        (symbol_short!("dispute"), Symbol::new(&env, "reput_slashed")),
+                        (dispute.job_id, loser, slash_amount),
+                    );
+                }
+            }
+        }
 
         env.storage()
             .persistent()

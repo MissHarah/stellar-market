@@ -16,6 +16,10 @@ jest.mock("next/link", () => ({
   ),
 }));
 
+jest.mock("@/context/AuthContext", () => ({
+  useAuth: () => ({ user: null, token: null }),
+}));
+
 describe("MobileNavigation", () => {
   it("moves the active indicator after client-side navigation", () => {
     const { rerender } = render(<MobileNavigation />);

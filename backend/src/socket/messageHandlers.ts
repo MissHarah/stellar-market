@@ -106,6 +106,15 @@ export function registerMessageHandlers(
           });
 
           if (existing) {
+            // Only return the cached message if it actually belongs to this sender.
+            // A clientId collision with another user's message must not leak that
+            // message's content (IDOR).
+            if (existing.senderId !== senderId || existing.receiverId !== receiverId) {
+              const error = "Idempotency key conflict.";
+              socket.emit("error", { message: error });
+              ack?.({ ok: false, error });
+              return;
+            }
             ack?.({ ok: true, message: existing });
             return;
           }

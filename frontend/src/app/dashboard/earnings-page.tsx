@@ -315,7 +315,9 @@ const EarningsPage = () => {
   };
 
   const isNewAccount =
-    !loading && summary.totalEarned === 0 && transactions.length === 0;
+    !loading && preset === "all_time" && summary.totalEarned === 0 && transactions.length === 0;
+  const isEmptyRange =
+    !loading && !isNewAccount && summary.totalEarned === 0 && transactions.length === 0;
 
   return (
     <div className="space-y-6 p-4 sm:p-6 bg-theme-bg min-h-screen">
@@ -428,6 +430,18 @@ const EarningsPage = () => {
           <p className="text-theme-text max-w-md mx-auto">
             Your earnings will appear here once you complete jobs and receive
             payments. Start applying to jobs to begin earning.
+          </p>
+        </div>
+      )}
+      {isEmptyRange && (
+        <div className="bg-theme-card rounded-lg border border-theme-border p-12 text-center">
+          <DollarSign className="w-12 h-12 text-theme-text/40 mx-auto mb-4" />
+          <h2 className="text-xl font-semibold text-theme-heading mb-2">
+            No earnings in this period
+          </h2>
+          <p className="text-theme-text max-w-md mx-auto">
+            No payments were received in the selected date range. Try a wider
+            range to see your full earnings history.
           </p>
         </div>
       )}
