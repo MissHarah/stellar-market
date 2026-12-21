@@ -49,7 +49,7 @@ export function idempotency(options: { ttl?: number } = {}) {
             });
             return;
           }
-          res.status(200).json(parsed.response);
+          res.status(parsed.statusCode ?? 200).json(parsed.response);
           return;
         }
 
@@ -66,7 +66,7 @@ export function idempotency(options: { ttl?: number } = {}) {
         // Only cache successful responses (2xx/3xx); errors should not be cached
         if (res.statusCode < 400) {
           redis
-            .setex(redisKey, ttl, JSON.stringify({ status: "completed", response: body }))
+            .setex(redisKey, ttl, JSON.stringify({ status: "completed", statusCode: res.statusCode, response: body }))
             .catch((err) =>
               logger.warn({ err, redisKey }, "Failed to store idempotency key"),
             );
