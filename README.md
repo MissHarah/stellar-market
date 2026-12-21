@@ -1,5 +1,5 @@
 # StellarMarket
-
+ 
 A decentralized freelance marketplace built on **Stellar/Soroban**, enabling trustless work agreements with escrow payments, on-chain reputation, and decentralized dispute resolution.
 
 ## Overview
