@@ -194,6 +194,10 @@ pub enum ReputationError {
     /// signer. It used to do nothing and still be marked executed, so signers
     /// could not tell it apart from a real change (issue #1977).
     SignerAlreadyExists = 35,
+    /// `initialize` was given a signer threshold of 0 or one larger than the
+    /// number of signers. This is a bad parameter, not an authorization
+    /// failure, and used to report `NotAdmin` (issue #1975).
+    InvalidThreshold = 34,
 }
 
 #[contracttype]
@@ -634,9 +638,12 @@ fn bump_instance_ttl(env: &Env) {
 /// by it using integer arithmetic. The contract instance TTL is extended on
 /// every call.
 ///
-/// `last_updated_ts` is refreshed to the current ledger timestamp even when the
-/// rate disables decay (`decay_rate == 0`) or saturates it (`decay_rate >= 100`);
-/// no score scaling happens in those cases. It is also refreshed after a normal
+/// `last_updated_ts` is refreshed to the current ledger timestamp even when no
+/// decay is applied: both `decay_rate == 0` and `decay_rate >= 100` leave
+/// `total_score` and `total_weight` untouched here. A rate of 100 or more does
+/// **not** zero the score on this path. (`get_decayed_totals`, the read path
+/// behind `get_reputation`, is separate and does decay at those rates through
+/// `get_decay_factor`; issue #1980.) It is also refreshed after a normal
 /// decay calculation. When `last_updated_ts` is already at or ahead of the
 /// current timestamp, `rep` is left unchanged.
 pub fn apply_lazy_decay(env: &Env, rep: &mut UserReputation) {
@@ -1476,7 +1483,7 @@ impl ReputationContract {
             return Err(ReputationError::InvalidDecayRate);
         }
         if threshold == 0 || threshold > signers.len() {
-            return Err(ReputationError::NotAdmin); // Or a specific error if available
+            return Err(ReputationError::InvalidThreshold);
         }
 
         env.storage()
@@ -2045,8 +2052,11 @@ impl ReputationContract {
             .get(&DataKey::DecayRate)
             .unwrap_or(0);
 
+        // Apply the same per-review cap `get_decayed_totals` enforces, so this
+        // preview never exceeds the weight the contract actually credits
+        // (issue #1978).
         let initial_weight = if review.stake_weight > 0 {
-            review.stake_weight
+            review.stake_weight.min(MAX_STAKE_WEIGHT_PER_REVIEW as i128)
         } else {
             1_i128
         };
@@ -2238,8 +2248,16 @@ impl ReputationContract {
             .unwrap_or(Vec::new(&env));
         let mut multiplier = 100; // Default 1x
 
+        // Pick the cleared tier with the highest threshold, not the last one
+        // stored, so the result does not depend on the order the admin passed
+        // the tiers in (issue #1979). On equal thresholds the later tier wins,
+        // as before.
+        let mut best_threshold: Option<i128> = None;
         for tier in tiers.iter() {
-            if balance >= tier.threshold {
+            if balance >= tier.threshold
+                && best_threshold.map_or(true, |best| tier.threshold >= best)
+            {
+                best_threshold = Some(tier.threshold);
                 multiplier = tier.multiplier;
             }
         }

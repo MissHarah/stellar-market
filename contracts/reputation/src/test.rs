@@ -5200,6 +5200,12 @@ fn test_approve_admin_action_proposal_0_after_execution_reports_proposal_not_fou
 
 #[test]
 fn test_add_signer_duplicate_errors_and_is_not_executed() {
+// #1975 / #1978 / #1979 — initialize threshold error, effective-weight cap and
+// order-independent stake tiers
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn test_initialize_invalid_threshold_reports_invalid_threshold() {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -5263,6 +5269,22 @@ fn test_remove_signer_below_threshold_reports_invalid_threshold() {
 
 #[test]
 fn test_change_threshold_out_of_range_reports_invalid_threshold() {
+    let signer = Address::generate(&env);
+
+    assert_eq!(
+        client.try_initialize(&vec![&env, signer.clone()], &0u32, &0u32),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+    assert_eq!(
+        client.try_initialize(&vec![&env, signer.clone()], &2u32, &0u32),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+    // A valid threshold still initializes.
+    client.initialize(&vec![&env, signer], &1u32, &0u32);
+}
+
+#[test]
+fn test_effective_weight_is_capped_like_get_decayed_totals() {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -5279,6 +5301,23 @@ fn test_change_threshold_out_of_range_reports_invalid_threshold() {
     assert_eq!(
         client.try_propose_admin_action(&signer1, &AdminAction::ChangeThreshold(5)),
         Err(Ok(ReputationError::InvalidThreshold))
+    let admin = Address::generate(&env);
+    client.initialize(&vec![&env, admin], &1u32, &0u32);
+
+    let review = Review {
+        reviewer: Address::generate(&env),
+        reviewee: Address::generate(&env),
+        job_id: 1,
+        rating: 5,
+        comment: String::from_str(&env, "great"),
+        stake_weight: (MAX_STAKE_WEIGHT_PER_REVIEW as i128) * 10,
+        timestamp: 0,
+    };
+
+    // Ten times the cap is credited as exactly the cap, never more.
+    assert_eq!(
+        client.get_effective_weight(&review, &0),
+        MAX_STAKE_WEIGHT_PER_REVIEW as i128
     );
 }
 
@@ -5299,4 +5338,27 @@ fn test_rotate_signer_unknown_reports_signer_not_found() {
         client.try_propose_admin_action(&signer1, &AdminAction::RotateSigner(stranger, replacement)),
         Err(Ok(ReputationError::SignerNotFound))
     );
+fn test_stake_multiplier_is_independent_of_tier_order() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+    let admin = Address::generate(&env);
+    client.initialize(&vec![&env, admin.clone()], &1u32, &0u32);
+
+    // Descending order: the lowest tier is stored last.
+    let tiers = vec![
+        &env,
+        StakeTier { threshold: 1000_0000000, multiplier: 150 },
+        StakeTier { threshold: 100_0000000, multiplier: 120 },
+    ];
+    set_tiers_via_admin(&client, &admin, tiers);
+
+    let user = Address::generate(&env);
+    inject_stake(&env, &reputation_id, &user, 5000_0000000);
+    assert_eq!(client.get_stake_multiplier(&user), 150);
+
+    let mid = Address::generate(&env);
+    inject_stake(&env, &reputation_id, &mid, 500_0000000);
+    assert_eq!(client.get_stake_multiplier(&mid), 120);
 }
