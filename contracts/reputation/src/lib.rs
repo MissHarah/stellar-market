@@ -2716,11 +2716,12 @@ impl ReputationContract {
                 .ok_or(ReputationError::ReviewNotFound)?;
 
             let removed_review = reviews.get(review_index as u32).unwrap();
-            let removed_weight = if removed_review.stake_weight > 0 {
-                removed_review.stake_weight as u64
+            let clamped_weight = if removed_review.stake_weight > 0 {
+                i128::min(removed_review.stake_weight, u64::MAX as i128) as u64
             } else {
                 1
             };
+            let removed_weight = clamped_weight.min(MAX_STAKE_WEIGHT_PER_REVIEW);
             let removed_score = removed_weight.saturating_mul(removed_review.rating as u64);
 
             reviews.remove(review_index as u32);

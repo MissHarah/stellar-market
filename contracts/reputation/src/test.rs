@@ -4058,6 +4058,62 @@ fn test_admin_resolve_appeal_reputation_accounting() {
     assert_eq!(rep_after_removal.total_weight, expected_weight_after);
 }
 
+#[test]
+fn test_admin_resolve_appeal_removes_capped_weight() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let escrow_id = env.register_contract(None, EscrowContract);
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let reputation_client = ReputationContractClient::new(&env, &reputation_id);
+    let admin = Address::generate(&env);
+    reputation_client.initialize(&vec![&env, admin.clone()], &1u32, &50);
+
+    let reviewer1 = Address::generate(&env);
+    let reviewer2 = Address::generate(&env);
+    let reviewee = Address::generate(&env);
+    let token_admin = Address::generate(&env);
+    let token_addr = create_token(&env, &token_admin);
+    let huge_stake = (MAX_STAKE_WEIGHT_PER_REVIEW as i128) * 100;
+
+    mint(&env, &token_addr, &token_admin, &reviewer1, huge_stake + 100);
+    setup_completed_job(&env, &escrow_id, 1, &reviewer1, &reviewee, &token_addr);
+    reputation_client.submit_review(
+        &escrow_id,
+        &reviewer1,
+        &reviewee,
+        &1u64,
+        &5u32,
+        &String::from_str(&env, "Large stake review"),
+        &huge_stake,
+    );
+    reputation_client.appeal_review(
+        &reviewer1,
+        &reviewee,
+        &1u64,
+        &String::from_str(&env, "Appeal large stake review"),
+    );
+
+    mint(&env, &token_addr, &token_admin, &reviewer2, 100_000_000);
+    setup_completed_job(&env, &escrow_id, 2, &reviewer2, &reviewee, &token_addr);
+    reputation_client.submit_review(
+        &escrow_id,
+        &reviewer2,
+        &reviewee,
+        &2u64,
+        &3u32,
+        &String::from_str(&env, "Remaining review"),
+        &MIN_STAKE,
+    );
+
+    reputation_client.admin_resolve_appeal(&admin, &reviewer1, &reviewee, &1u64, &true);
+
+    let reputation = reputation_client.get_reputation(&reviewee);
+    assert_eq!(reputation.review_count, 1);
+    assert_eq!(reputation.total_score, 3 * MIN_STAKE as u64);
+    assert_eq!(reputation.total_weight, MIN_STAKE as u64);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // #1117 — get_decayed_totals must stay bounded regardless of Reviews vector size
 // ─────────────────────────────────────────────────────────────────────────────
