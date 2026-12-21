@@ -46,13 +46,19 @@ function buildWhereSql(input: FreelancerSearchInput): Prisma.Sql {
       );
     }
   }
+  const skillParts: Prisma.Sql[] = [];
   for (const raw of input.skills ?? []) {
     const token = sanitizeLikeToken(raw);
     if (!token) continue;
     const pattern = `%${token}%`;
-    parts.push(
+    skillParts.push(
       Prisma.sql`array_to_string(u.skills, ' ') ILIKE ${pattern}`
     );
+  }
+  if (skillParts.length > 0) {
+    // Multi-select skills match ANY selected skill, while still being AND-ed
+    // with the other filters in the WHERE clause.
+    parts.push(Prisma.sql`(${Prisma.join(skillParts, " OR ")})`);
   }
 
   return Prisma.join(parts, " AND ");
