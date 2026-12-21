@@ -86,8 +86,7 @@ Each script:
 
 1. Loads env from `contracts/.env` (if present)
 2. Validates required variables
-3. Builds the target wasm
-4. Runs `stellar contract optimize` on the built wasm
+3. Builds and optimizes the target wasm with `stellar contract build --optimize`
 5. Runs `stellar contract deploy` with the optimized wasm
 6. Prints deployed contract ID
 

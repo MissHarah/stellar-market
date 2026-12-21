@@ -179,6 +179,25 @@ pub enum ReputationError {
     /// `BelowMinStake`, which callers read as "raise your stake", not "fix the
     /// claim amount" (issue #1548).
     InvalidClaimAmount = 32,
+    /// A multi-sig `RemoveSigner` or `RotateSigner` proposal names an address
+    /// that is not a registered signer. The caller *is* an authorized signer;
+    /// the proposal payload is what is wrong. This used to report `NotAdmin`
+    /// (issue #1976). Matches escrow's `SignerNotFound`.
+    SignerNotFound = 33,
+    /// A multi-sig proposal would leave the signer set unable to meet its
+    /// threshold: `ChangeThreshold` of 0 or above the signer count, or a
+    /// `RemoveSigner` that drops the signer count below the current threshold.
+    /// This used to report `NotAdmin` (issue #1976). Matches escrow's
+    /// `InvalidThreshold`.
+    InvalidThreshold = 34,
+    /// A multi-sig `AddSigner` proposal names an address that is already a
+    /// signer. It used to do nothing and still be marked executed, so signers
+    /// could not tell it apart from a real change (issue #1977).
+    SignerAlreadyExists = 35,
+    /// `initialize` was given a signer threshold of 0 or one larger than the
+    /// number of signers. This is a bad parameter, not an authorization
+    /// failure, and used to report `NotAdmin` (issue #1975).
+    InvalidThreshold = 34,
 }
 
 #[contracttype]
@@ -355,7 +374,11 @@ pub enum AdminAction {
     SetRateLimit(u32),
     SetReferralBonus(u64),
     SetDecayRate(u32),
-    SlashStake(Address, u64, u64), // loser, job_id, amount
+    /// `(loser, job_id, amount)`. Subtracts `amount` from the loser's reputation
+    /// score only, exactly like `slash_reputation`. It does **not** touch
+    /// `StakeBalance` or move any tokens: the loser's locked stake remains
+    /// recoverable through `claim_stake` after the lockup (issue #1981).
+    SlashStake(Address, u64, u64),
     AddSigner(Address),
     RemoveSigner(Address),
     ChangeThreshold(u32),
@@ -615,9 +638,12 @@ fn bump_instance_ttl(env: &Env) {
 /// by it using integer arithmetic. The contract instance TTL is extended on
 /// every call.
 ///
-/// `last_updated_ts` is refreshed to the current ledger timestamp even when the
-/// rate disables decay (`decay_rate == 0`) or saturates it (`decay_rate >= 100`);
-/// no score scaling happens in those cases. It is also refreshed after a normal
+/// `last_updated_ts` is refreshed to the current ledger timestamp even when no
+/// decay is applied: both `decay_rate == 0` and `decay_rate >= 100` leave
+/// `total_score` and `total_weight` untouched here. A rate of 100 or more does
+/// **not** zero the score on this path. (`get_decayed_totals`, the read path
+/// behind `get_reputation`, is separate and does decay at those rates through
+/// `get_decay_factor`; issue #1980.) It is also refreshed after a normal
 /// decay calculation. When `last_updated_ts` is already at or ahead of the
 /// current timestamp, `rep` is left unchanged.
 pub fn apply_lazy_decay(env: &Env, rep: &mut UserReputation) {
@@ -1457,7 +1483,7 @@ impl ReputationContract {
             return Err(ReputationError::InvalidDecayRate);
         }
         if threshold == 0 || threshold > signers.len() {
-            return Err(ReputationError::NotAdmin); // Or a specific error if available
+            return Err(ReputationError::InvalidThreshold);
         }
 
         env.storage()
@@ -1895,12 +1921,15 @@ impl ReputationContract {
                     .instance()
                     .get(&DataKey::MultiSigSigners)
                     .unwrap();
-                if !signers.iter().any(|s| s == signer) {
-                    signers.push_back(signer);
-                    env.storage()
-                        .instance()
-                        .set(&DataKey::MultiSigSigners, &signers);
+                // A duplicate is a payload error, not a no-op: returning here
+                // keeps the proposal from being marked executed (issue #1977).
+                if signers.iter().any(|s| s == signer) {
+                    return Err(ReputationError::SignerAlreadyExists);
                 }
+                signers.push_back(signer);
+                env.storage()
+                    .instance()
+                    .set(&DataKey::MultiSigSigners, &signers);
             }
             AdminAction::RemoveSigner(signer) => {
                 let mut signers: Vec<Address> = env
@@ -1916,14 +1945,14 @@ impl ReputationContract {
 
                 if let Some(idx) = signers.iter().position(|s| s == signer) {
                     if signers.len() <= threshold {
-                        return Err(ReputationError::NotAdmin);
+                        return Err(ReputationError::InvalidThreshold);
                     }
                     signers.remove(idx as u32);
                     env.storage()
                         .instance()
                         .set(&DataKey::MultiSigSigners, &signers);
                 } else {
-                    return Err(ReputationError::NotAdmin);
+                    return Err(ReputationError::SignerNotFound);
                 }
             }
             AdminAction::ChangeThreshold(new_threshold) => {
@@ -1933,7 +1962,7 @@ impl ReputationContract {
                     .get(&DataKey::MultiSigSigners)
                     .unwrap();
                 if new_threshold == 0 || new_threshold > signers.len() {
-                    return Err(ReputationError::NotAdmin);
+                    return Err(ReputationError::InvalidThreshold);
                 }
                 env.storage()
                     .instance()
@@ -1951,7 +1980,7 @@ impl ReputationContract {
                         .instance()
                         .set(&DataKey::MultiSigSigners, &signers);
                 } else {
-                    return Err(ReputationError::NotAdmin);
+                    return Err(ReputationError::SignerNotFound);
                 }
             }
             AdminAction::SetDecayRate(rate) => {
@@ -1963,6 +1992,10 @@ impl ReputationContract {
                 }
                 env.storage().instance().set(&DataKey::DecayRate, &rate);
             }
+            // Reputation-only penalty, the same effect as `slash_reputation`.
+            // It never reads or writes `DataKey::StakeBalance`, so the loser's
+            // locked token stake is untouched and stays claimable through
+            // `claim_stake` once the lockup elapses (issue #1981).
             AdminAction::SlashStake(loser, job_id, amount) => {
                 let rep_key = DataKey::Reputation(loser.clone());
                 let mut reputation: UserReputation = env
@@ -2019,8 +2052,11 @@ impl ReputationContract {
             .get(&DataKey::DecayRate)
             .unwrap_or(0);
 
+        // Apply the same per-review cap `get_decayed_totals` enforces, so this
+        // preview never exceeds the weight the contract actually credits
+        // (issue #1978).
         let initial_weight = if review.stake_weight > 0 {
-            review.stake_weight
+            review.stake_weight.min(MAX_STAKE_WEIGHT_PER_REVIEW as i128)
         } else {
             1_i128
         };
@@ -2212,8 +2248,16 @@ impl ReputationContract {
             .unwrap_or(Vec::new(&env));
         let mut multiplier = 100; // Default 1x
 
+        // Pick the cleared tier with the highest threshold, not the last one
+        // stored, so the result does not depend on the order the admin passed
+        // the tiers in (issue #1979). On equal thresholds the later tier wins,
+        // as before.
+        let mut best_threshold: Option<i128> = None;
         for tier in tiers.iter() {
-            if balance >= tier.threshold {
+            if balance >= tier.threshold
+                && best_threshold.map_or(true, |best| tier.threshold >= best)
+            {
+                best_threshold = Some(tier.threshold);
                 multiplier = tier.multiplier;
             }
         }
@@ -2672,11 +2716,12 @@ impl ReputationContract {
                 .ok_or(ReputationError::ReviewNotFound)?;
 
             let removed_review = reviews.get(review_index as u32).unwrap();
-            let removed_weight = if removed_review.stake_weight > 0 {
-                removed_review.stake_weight as u64
+            let clamped_weight = if removed_review.stake_weight > 0 {
+                i128::min(removed_review.stake_weight, u64::MAX as i128) as u64
             } else {
                 1
             };
+            let removed_weight = clamped_weight.min(MAX_STAKE_WEIGHT_PER_REVIEW);
             let removed_score = removed_weight.saturating_mul(removed_review.rating as u64);
 
             reviews.remove(review_index as u32);

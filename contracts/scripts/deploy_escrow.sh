@@ -25,8 +25,8 @@ fi
 
 cd "${CONTRACTS_DIR}"
 
-echo "Building escrow contract..."
-cargo build --release --target wasm32-unknown-unknown -p stellar-market-escrow
+echo "Building and optimizing escrow contract..."
+stellar contract build --package stellar-market-escrow --optimize
 
 WASM_PATH="${CONTRACTS_DIR}/target/wasm32-unknown-unknown/release/stellar_market_escrow.wasm"
 if [[ ! -f "${WASM_PATH}" ]]; then
@@ -34,13 +34,7 @@ if [[ ! -f "${WASM_PATH}" ]]; then
   exit 1
 fi
 
-echo "Optimizing escrow contract wasm..."
 OPTIMIZED_WASM_PATH="${WASM_PATH%.wasm}.optimized.wasm"
-rm -f "${OPTIMIZED_WASM_PATH}"
-stellar contract optimize \
-  --wasm "${WASM_PATH}" \
-  --wasm-out "${OPTIMIZED_WASM_PATH}"
-
 if [[ ! -f "${OPTIMIZED_WASM_PATH}" ]]; then
   echo "Error: optimized wasm artifact not found at ${OPTIMIZED_WASM_PATH}"
   exit 1

@@ -4058,6 +4058,62 @@ fn test_admin_resolve_appeal_reputation_accounting() {
     assert_eq!(rep_after_removal.total_weight, expected_weight_after);
 }
 
+#[test]
+fn test_admin_resolve_appeal_removes_capped_weight() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let escrow_id = env.register_contract(None, EscrowContract);
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let reputation_client = ReputationContractClient::new(&env, &reputation_id);
+    let admin = Address::generate(&env);
+    reputation_client.initialize(&vec![&env, admin.clone()], &1u32, &50);
+
+    let reviewer1 = Address::generate(&env);
+    let reviewer2 = Address::generate(&env);
+    let reviewee = Address::generate(&env);
+    let token_admin = Address::generate(&env);
+    let token_addr = create_token(&env, &token_admin);
+    let huge_stake = (MAX_STAKE_WEIGHT_PER_REVIEW as i128) * 100;
+
+    mint(&env, &token_addr, &token_admin, &reviewer1, huge_stake + 100);
+    setup_completed_job(&env, &escrow_id, 1, &reviewer1, &reviewee, &token_addr);
+    reputation_client.submit_review(
+        &escrow_id,
+        &reviewer1,
+        &reviewee,
+        &1u64,
+        &5u32,
+        &String::from_str(&env, "Large stake review"),
+        &huge_stake,
+    );
+    reputation_client.appeal_review(
+        &reviewer1,
+        &reviewee,
+        &1u64,
+        &String::from_str(&env, "Appeal large stake review"),
+    );
+
+    mint(&env, &token_addr, &token_admin, &reviewer2, 100_000_000);
+    setup_completed_job(&env, &escrow_id, 2, &reviewer2, &reviewee, &token_addr);
+    reputation_client.submit_review(
+        &escrow_id,
+        &reviewer2,
+        &reviewee,
+        &2u64,
+        &3u32,
+        &String::from_str(&env, "Remaining review"),
+        &MIN_STAKE,
+    );
+
+    reputation_client.admin_resolve_appeal(&admin, &reviewer1, &reviewee, &1u64, &true);
+
+    let reputation = reputation_client.get_reputation(&reviewee);
+    assert_eq!(reputation.review_count, 1);
+    assert_eq!(reputation.total_score, 3 * MIN_STAKE as u64);
+    assert_eq!(reputation.total_weight, MIN_STAKE as u64);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // #1117 — get_decayed_totals must stay bounded regardless of Reviews vector size
 // ─────────────────────────────────────────────────────────────────────────────
@@ -5191,4 +5247,174 @@ fn test_approve_admin_action_proposal_0_after_execution_reports_proposal_not_fou
         client.try_approve_admin_action(&signer1, &prop_id),
         Err(Ok(ReputationError::Unauthorized))
     );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #1976 / #1977 — multi-sig payload failures are not `NotAdmin`, and a duplicate
+// `AddSigner` is an error rather than a silent "executed" no-op
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn test_add_signer_duplicate_errors_and_is_not_executed() {
+// #1975 / #1978 / #1979 — initialize threshold error, effective-weight cap and
+// order-independent stake tiers
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn test_initialize_invalid_threshold_reports_invalid_threshold() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    let signer2 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone(), signer2.clone()], &1, &0);
+
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::AddSigner(signer2)),
+        Err(Ok(ReputationError::SignerAlreadyExists))
+    );
+
+    // A new signer is still added normally.
+    let signer3 = Address::generate(&env);
+    client.propose_admin_action(&signer1, &AdminAction::AddSigner(signer3));
+}
+
+#[test]
+fn test_remove_signer_unknown_reports_signer_not_found() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    let signer2 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone(), signer2], &1, &0);
+
+    let stranger = Address::generate(&env);
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::RemoveSigner(stranger)),
+        Err(Ok(ReputationError::SignerNotFound))
+    );
+}
+
+#[test]
+fn test_remove_signer_below_threshold_reports_invalid_threshold() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    let signer2 = Address::generate(&env);
+    // Two signers, threshold 1: proposing executes inline. Raise the threshold
+    // to 2 first, then try to remove one of the two signers.
+    client.initialize(&vec![&env, signer1.clone(), signer2.clone()], &1, &0);
+    client.propose_admin_action(&signer1, &AdminAction::ChangeThreshold(2));
+    let proposal_id =
+        client.propose_admin_action(&signer1, &AdminAction::RemoveSigner(signer2.clone()));
+    assert_eq!(
+        client.try_approve_admin_action(&signer2, &proposal_id),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+}
+
+#[test]
+fn test_change_threshold_out_of_range_reports_invalid_threshold() {
+    let signer = Address::generate(&env);
+
+    assert_eq!(
+        client.try_initialize(&vec![&env, signer.clone()], &0u32, &0u32),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+    assert_eq!(
+        client.try_initialize(&vec![&env, signer.clone()], &2u32, &0u32),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+    // A valid threshold still initializes.
+    client.initialize(&vec![&env, signer], &1u32, &0u32);
+}
+
+#[test]
+fn test_effective_weight_is_capped_like_get_decayed_totals() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone()], &1, &0);
+
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::ChangeThreshold(0)),
+        Err(Ok(ReputationError::InvalidThreshold))
+    );
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::ChangeThreshold(5)),
+        Err(Ok(ReputationError::InvalidThreshold))
+    let admin = Address::generate(&env);
+    client.initialize(&vec![&env, admin], &1u32, &0u32);
+
+    let review = Review {
+        reviewer: Address::generate(&env),
+        reviewee: Address::generate(&env),
+        job_id: 1,
+        rating: 5,
+        comment: String::from_str(&env, "great"),
+        stake_weight: (MAX_STAKE_WEIGHT_PER_REVIEW as i128) * 10,
+        timestamp: 0,
+    };
+
+    // Ten times the cap is credited as exactly the cap, never more.
+    assert_eq!(
+        client.get_effective_weight(&review, &0),
+        MAX_STAKE_WEIGHT_PER_REVIEW as i128
+    );
+}
+
+#[test]
+fn test_rotate_signer_unknown_reports_signer_not_found() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+
+    let signer1 = Address::generate(&env);
+    client.initialize(&vec![&env, signer1.clone()], &1, &0);
+
+    let stranger = Address::generate(&env);
+    let replacement = Address::generate(&env);
+    assert_eq!(
+        client.try_propose_admin_action(&signer1, &AdminAction::RotateSigner(stranger, replacement)),
+        Err(Ok(ReputationError::SignerNotFound))
+    );
+fn test_stake_multiplier_is_independent_of_tier_order() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let reputation_id = env.register_contract(None, ReputationContract);
+    let client = ReputationContractClient::new(&env, &reputation_id);
+    let admin = Address::generate(&env);
+    client.initialize(&vec![&env, admin.clone()], &1u32, &0u32);
+
+    // Descending order: the lowest tier is stored last.
+    let tiers = vec![
+        &env,
+        StakeTier { threshold: 1000_0000000, multiplier: 150 },
+        StakeTier { threshold: 100_0000000, multiplier: 120 },
+    ];
+    set_tiers_via_admin(&client, &admin, tiers);
+
+    let user = Address::generate(&env);
+    inject_stake(&env, &reputation_id, &user, 5000_0000000);
+    assert_eq!(client.get_stake_multiplier(&user), 150);
+
+    let mid = Address::generate(&env);
+    inject_stake(&env, &reputation_id, &mid, 500_0000000);
+    assert_eq!(client.get_stake_multiplier(&mid), 120);
 }
