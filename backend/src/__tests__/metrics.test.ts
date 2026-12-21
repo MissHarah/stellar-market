@@ -1,7 +1,6 @@
 import express, { Request, Response } from "express";
 import request from "supertest";
-import { requestDurationMiddleware } from "../lib/metrics";
-import prometheus from "prom-client";
+import { register, requestDurationMiddleware } from "../lib/metrics";
 
 jest.mock("../lib/logger", () => ({
   logger: { error: jest.fn(), info: jest.fn(), warn: jest.fn() },
@@ -10,19 +9,10 @@ jest.mock("../lib/logger", () => ({
 
 describe("Metrics Middleware", () => {
   let app: express.Application;
-  let register: prometheus.Registry;
-
   beforeEach(() => {
-    // Create a new registry for each test to avoid conflicts
-    register = new prometheus.Registry();
-
     app = express();
     app.use(express.json());
     app.use(requestDurationMiddleware);
-  });
-
-  afterEach(async () => {
-    register.clear();
   });
 
   describe("Route Labeling", () => {
@@ -33,7 +23,7 @@ describe("Metrics Middleware", () => {
 
       await request(app).get("/api/users/123");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
 
       // Should use the route pattern, not the actual path with ID
       expect(metrics).toContain('route="/users/:id"');
@@ -48,7 +38,7 @@ describe("Metrics Middleware", () => {
       // Request a path that doesn't exist
       await request(app).get("/api/nonexistent-route-12345");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
 
       // Should use fixed 'unmatched' label, not the actual path
       expect(metrics).toContain('route="unmatched"');
@@ -72,7 +62,7 @@ describe("Metrics Middleware", () => {
         await request(app).get(path);
       }
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
 
       // All unmatched routes should share the same 'unmatched' label
       const unmatchedCount = (metrics.match(/route="unmatched"/g) || []).length;
@@ -97,7 +87,7 @@ describe("Metrics Middleware", () => {
       await request(app).get("/api/products/123");
       await request(app).post("/api/orders");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
 
       // Should have distinct labels for each matched route
       expect(metrics).toContain('route="/products/:id"');
@@ -112,7 +102,7 @@ describe("Metrics Middleware", () => {
 
       await Promise.all(promises);
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
 
       // All 404s should be aggregated under 'unmatched'
       expect(metrics).toContain('route="unmatched"');
@@ -132,14 +122,14 @@ describe("Metrics Middleware", () => {
 
       await request(app).get("/api/test");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
       expect(metrics).toContain('status_code="200"');
     });
 
     it("should record status code for unmatched routes", async () => {
       await request(app).get("/this-does-not-exist");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
       expect(metrics).toContain('status_code="404"');
       expect(metrics).toContain('route="unmatched"');
     });
@@ -161,7 +151,7 @@ describe("Metrics Middleware", () => {
       await request(app).get("/api/created");
       await request(app).get("/api/bad-request");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
       expect(metrics).toContain('status_code="200"');
       expect(metrics).toContain('status_code="201"');
       expect(metrics).toContain('status_code="400"');
@@ -176,7 +166,7 @@ describe("Metrics Middleware", () => {
 
       await request(app).get("/health");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
 
       // Should not record metrics for /health
       expect(metrics).not.toContain('route="/health"');
@@ -189,7 +179,7 @@ describe("Metrics Middleware", () => {
 
       await request(app).get("/metrics");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
 
       // Should not record metrics for /metrics
       expect(metrics).not.toContain('route="/metrics"');
@@ -214,7 +204,7 @@ describe("Metrics Middleware", () => {
       await request(app).post("/api/resource");
       await request(app).delete("/api/resource");
 
-      const metrics = await prometheus.register.metrics();
+      const metrics = await register.metrics();
       expect(metrics).toContain('method="GET"');
       expect(metrics).toContain('method="POST"');
       expect(metrics).toContain('method="DELETE"');
