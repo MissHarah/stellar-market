@@ -49,7 +49,13 @@ describe("writeRateLimiter on /admin", () => {
     }
     const rateLimited = await request(app).patch("/api/v1/admin/users/123/suspend");
     expect(rateLimited.status).toBe(429);
-    expect(rateLimited.body).toEqual({ error: "Too many write requests" });
+    expect(rateLimited.body).toEqual(
+      expect.objectContaining({
+        code: "RATE_LIMITED",
+        error: "Too many write requests",
+        requestId: expect.anything(),
+      }),
+    );
     expect(rateLimited.headers["retry-after"]).toBeDefined();
   });
 

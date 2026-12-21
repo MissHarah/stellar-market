@@ -654,16 +654,37 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const result = await kit.getAddress();
       const lobstrAddress = result.address;
 
-      // Verify testnet connection
+      // Verify testnet connection by checking the kit's configured network
+      // against the testnet passphrase. The old check inspected account._baseUrl
+      // which is an internal Horizon SDK property that always reflects the
+      // hardcoded horizonServer URL (testnet), so networkMismatch was always
+      // false regardless of what network the user's LOBSTR wallet was on.
       try {
-        const account = await horizonServer.loadAccount(lobstrAddress);
-        const networkMismatch = (account as any)._baseUrl?.includes("horizon.stellar.org");
-        if (networkMismatch) {
+        const kitNetwork = await kit.getNetwork();
+        // kit.getNetwork() returns { network: string; networkPassphrase: string }
+        const walletPassphrase = kitNetwork?.networkPassphrase ?? kitNetwork;
+        if (walletPassphrase && walletPassphrase !== TESTNET_PASSPHRASE) {
           setError("NETWORK_MISMATCH");
           return null;
         }
       } catch {
-        // Account fetch failure may mean testnet account doesn't exist yet
+        // If getNetwork() is unavailable, fall back to a URL-based check on the
+        // Horizon server the wallet is actually using.
+        try {
+          const account = await horizonServer.loadAccount(lobstrAddress);
+          // The testnet URL contains "horizon-testnet"; mainnet is "horizon.stellar.org"
+          // without the "-testnet" segment.
+          const serverUrl: string = (account as any)._serverUrl ?? (account as any)._baseUrl ?? "";
+          const networkMismatch =
+            serverUrl.includes("horizon.stellar.org") &&
+            !serverUrl.includes("horizon-testnet");
+          if (networkMismatch) {
+            setError("NETWORK_MISMATCH");
+            return null;
+          }
+        } catch {
+          // Account fetch failure may mean testnet account doesn't exist yet
+        }
       }
 
       setAddress(lobstrAddress);
