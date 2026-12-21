@@ -18,7 +18,7 @@ const prisma = new PrismaClient();
 const REPORT_WINDOW_LIMIT = 10;
 /** Redis TTL for the rolling counter (24 hours in seconds). */
 const REPORT_WINDOW_TTL_S = 24 * 60 * 60;
-/** Legacy per-hour rate-limit (hard HTTP 429 guard). */
+/** Pending community reports required before a reported user is auto-flagged. */
 const AUTO_FLAG_THRESHOLD = 3;
 
 // ─── Rate limiter (hard HTTP guard — 5 per hour per user) ────────────────────
