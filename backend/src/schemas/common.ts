@@ -24,7 +24,7 @@ export const passwordSchema = z
 export const stellarAddressSchema = z
   .string()
   .min(1, "Stellar address is required")
-  .regex(/^G[A-Z0-9]{55}$/, "Invalid Stellar address format");
+  .regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar address format");
 
 export const optionalStellarAddressSchema = stellarAddressSchema
   .optional()

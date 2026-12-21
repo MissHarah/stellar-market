@@ -35,6 +35,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { PortfolioItem } from "@/types";
+import { setToken } from "@/lib/authToken";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api/v1";
 const BASE_URL = API_URL.replace(/\/api\/?$/, "");
@@ -534,7 +535,7 @@ export default function SettingsPage() {
 
       // Store the refreshed JWT (now carries a verified walletAddress claim)
       if (result.token) {
-        localStorage.setItem("stellarmarket_jwt", result.token);
+        setToken(result.token);
       }
 
       // Sync user state so the UI reflects the newly bound address
