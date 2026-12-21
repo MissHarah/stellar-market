@@ -5,6 +5,7 @@ import { X, ChevronRight, Briefcase, Search, User, CheckCircle2, Loader2, Wallet
 import axios from "axios";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
+import { setToken } from "@/lib/authToken";
 import { useWallet } from "@/context/WalletContext";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 
@@ -189,7 +190,7 @@ function StepWallet({
         return;
       }
       if (result.token) {
-        localStorage.setItem("stellarmarket_jwt", result.token);
+        setToken(result.token);
       }
 
       setWalletAddress(publicKey);
