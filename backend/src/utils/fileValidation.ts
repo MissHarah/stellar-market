@@ -1,4 +1,4 @@
-import { ALLOWED_MIME_TYPES } from "../config/upload";
+import { ALLOWED_MIME_TYPES, normalizeMimeType } from "../config/upload";
 import fs from "fs";
 import { Buffer } from "buffer";
 
@@ -51,7 +51,7 @@ export async function validateFileMimeType(
       return { valid: false, error: "Unsupported file type signature" };
     }
 
-    if (declaredMimeType && declaredMimeType !== detectedType) {
+    if (declaredMimeType && normalizeMimeType(declaredMimeType) !== detectedType) {
       return { valid: false, error: "Declared MIME type does not match actual file content" };
     }
 

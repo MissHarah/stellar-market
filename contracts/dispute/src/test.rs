@@ -4293,6 +4293,140 @@ fn test_resolve_appeal_escrow_failure() {
     assert_eq!(dispute.status, DisputeStatus::ResolutionFailed);
 }
 
+/// Reputation mock that records which addresses were slashed, so appeal tests can
+/// assert on slashing directly. Lives in its own module to avoid #[contractimpl]
+/// symbol collisions with MockReputationContract.
+mod recording_reputation {
+    use super::*;
+    use soroban_sdk::{contract, contractimpl, symbol_short, Vec};
+
+    #[contract]
+    pub struct RecordingReputation;
+
+    #[contractimpl]
+    impl RecordingReputation {
+        pub fn get_reputation(
+            _env: Env,
+            user: Address,
+        ) -> Result<reputation::UserReputation, soroban_sdk::Error> {
+            Ok(reputation::UserReputation {
+                user,
+                total_score: 500,
+                total_weight: 10,
+                review_count: 5,
+                last_updated_ts: 0,
+            })
+        }
+
+        pub fn slash_reputation(
+            env: Env,
+            loser: Address,
+            _job_id: u64,
+            _amount: u64,
+            _reason: String,
+        ) {
+            let key = symbol_short!("slashed");
+            let mut losers: Vec<Address> =
+                env.storage().instance().get(&key).unwrap_or(Vec::new(&env));
+            losers.push_back(loser);
+            env.storage().instance().set(&key, &losers);
+        }
+    }
+}
+use recording_reputation::RecordingReputation;
+
+fn slashed_addresses(env: &Env, rep_id: &Address) -> soroban_sdk::Vec<Address> {
+    env.as_contract(rep_id, || {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("slashed"))
+            .unwrap_or(soroban_sdk::Vec::new(env))
+    })
+}
+
+#[test]
+fn test_resolve_appeal_refund_split_does_not_slash_appellant() {
+    // Original ruling favours the client, so the freelancer appeals. The panel's 50/50
+    // RefundSplit is a partial win for the freelancer and must not be punished.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let dispute_contract_id = env.register_contract(None, DisputeContract);
+    let client = DisputeContractClient::new(&env, &dispute_contract_id);
+    let escrow_id = env.register_contract(None, DummyEscrow);
+    let rep_id = env.register_contract(None, RecordingReputation);
+    let admin = Address::generate(&env);
+    client.initialize(&admin, &rep_id, &300, &escrow_id);
+
+    for _ in 0..5 {
+        client.add_arbitrator(&admin, &Address::generate(&env));
+    }
+
+    let user_client = Address::generate(&env);
+    let freelancer = Address::generate(&env);
+    let dispute_id = client.raise_dispute(
+        &1u64, &user_client, &freelancer, &user_client,
+        &String::from_str(&env, "Issue"), &3u32, &None,
+    );
+
+    resolve_dispute_for_client(&env, &client, dispute_id);
+    let slashes_before_appeal = slashed_addresses(&env, &rep_id).len();
+    let appeal_id = client.appeal(&dispute_id, &freelancer);
+
+    for pct in [50u32, 50, 50] {
+        let voter = Address::generate(&env);
+        client.cast_appeal_vote(&appeal_id, &voter, &VoteChoice::RefundSplit(pct), &String::from_str(&env, "S"));
+    }
+
+    let result = client.resolve_appeal(&appeal_id);
+    assert_eq!(result, AppealStatus::RefundSplit(50));
+    assert_eq!(client.get_dispute(&dispute_id).status, DisputeStatus::RefundSplit(50));
+
+    // Compromise outcome: the appeal itself adds no slash, so the freelancer is not penalised.
+    assert_eq!(slashed_addresses(&env, &rep_id).len(), slashes_before_appeal);
+}
+
+#[test]
+fn test_resolve_appeal_client_wins_still_slashes_losing_appellant() {
+    // Control for the test above: a losing appeal still slashes the appellant.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let dispute_contract_id = env.register_contract(None, DisputeContract);
+    let client = DisputeContractClient::new(&env, &dispute_contract_id);
+    let escrow_id = env.register_contract(None, DummyEscrow);
+    let rep_id = env.register_contract(None, RecordingReputation);
+    let admin = Address::generate(&env);
+    client.initialize(&admin, &rep_id, &300, &escrow_id);
+
+    for _ in 0..5 {
+        client.add_arbitrator(&admin, &Address::generate(&env));
+    }
+
+    let user_client = Address::generate(&env);
+    let freelancer = Address::generate(&env);
+    let dispute_id = client.raise_dispute(
+        &1u64, &user_client, &freelancer, &user_client,
+        &String::from_str(&env, "Issue"), &3u32, &None,
+    );
+
+    resolve_dispute_for_client(&env, &client, dispute_id);
+    let slashes_before_appeal = slashed_addresses(&env, &rep_id).len();
+    let appeal_id = client.appeal(&dispute_id, &freelancer);
+
+    for _ in 0..3 {
+        let voter = Address::generate(&env);
+        client.cast_appeal_vote(&appeal_id, &voter, &VoteChoice::Client, &String::from_str(&env, "C"));
+    }
+
+    assert_eq!(client.resolve_appeal(&appeal_id), AppealStatus::ResolvedForClient);
+
+    // The appeal adds exactly one slash, against the freelancer (the losing appellant).
+    let slashed = slashed_addresses(&env, &rep_id);
+    assert_eq!(slashed.len(), slashes_before_appeal + 1);
+    assert_eq!(slashed.get(slashes_before_appeal).unwrap(), freelancer);
+}
+
 // ── get_appeal() tests ────────────────────────────────────────────────────
 
 #[test]

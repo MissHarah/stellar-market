@@ -1450,6 +1450,103 @@ fn test_propose_revision_fails_for_empty_milestones() {
 }
 
 #[test]
+fn test_propose_revision_rejects_duplicate_milestone_ids_before_mutation() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|l| l.timestamp = 1000);
+    let (contract, client, freelancer, token, _admin) = setup_test(&env);
+
+    let milestones = vec![
+        &env,
+        (String::from_str(&env, "First"), 1000_i128, JOB_DEADLINE - 100),
+        (String::from_str(&env, "Second"), 1000_i128, JOB_DEADLINE),
+    ];
+    let job_id = contract.create_job(&client, &freelancer, &token, &milestones, &JOB_DEADLINE, &GRACE_PERIOD, &DEFAULT_EXPIRY_LEDGER);
+    let job_before = contract.get_job(&job_id);
+
+    // Two entries that both claim id 0; id 1 is silently dropped.
+    let duplicate_ids = vec![
+        &env,
+        Milestone {
+            id: 0,
+            description: String::from_str(&env, "Dup A"),
+            amount: 1200,
+            status: MilestoneStatus::Pending,
+            deadline: JOB_DEADLINE - 100,
+            token: None,
+        },
+        Milestone {
+            id: 0,
+            description: String::from_str(&env, "Dup B"),
+            amount: 1200,
+            status: MilestoneStatus::Pending,
+            deadline: JOB_DEADLINE,
+            token: None,
+        },
+    ];
+
+    let result = contract.try_propose_revision(&freelancer, &job_id, &duplicate_ids);
+    assert_eq!(result, Err(Ok(EscrowError::InvalidMilestone)));
+
+    // Nothing was stored: no pending proposal and the job is untouched.
+    assert!(contract.get_revision_proposal(&job_id).is_none());
+    let job_after = contract.get_job(&job_id);
+    assert_eq!(job_after.total_amount, job_before.total_amount);
+    assert_eq!(job_after.milestones, job_before.milestones);
+}
+
+#[test]
+fn test_accept_revision_rejects_duplicate_id_proposal_written_directly() {
+    // Defense in depth: even if a duplicate-id proposal reached storage, accept_revision
+    // must require exactly one entry per disbursed old id.
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|l| l.timestamp = 1000);
+    let (contract, client_addr, freelancer, token_addr, _) = setup_test(&env);
+
+    let milestones = vec![&env, (String::from_str(&env, "Initial"), 1000_i128, JOB_DEADLINE)];
+    let job_id = contract.create_job(&client_addr, &freelancer, &token_addr, &milestones, &JOB_DEADLINE, &GRACE_PERIOD, &DEFAULT_EXPIRY_LEDGER);
+    contract.fund_job(&job_id, &client_addr, &0, &0);
+    contract.submit_milestone(&job_id, &0, &freelancer);
+    contract.release_partial_payment(&job_id, &0, &700, &client_addr, &0);
+
+    let duplicate_ids = vec![
+        &env,
+        Milestone {
+            id: 0,
+            description: String::from_str(&env, "Dup A"),
+            amount: 1200,
+            status: MilestoneStatus::Pending,
+            deadline: JOB_DEADLINE,
+            token: None,
+        },
+        Milestone {
+            id: 0,
+            description: String::from_str(&env, "Dup B"),
+            amount: 1200,
+            status: MilestoneStatus::Pending,
+            deadline: JOB_DEADLINE,
+            token: None,
+        },
+    ];
+    let forged = RevisionProposal {
+        proposer: freelancer.clone(),
+        new_milestones: duplicate_ids,
+        new_total: 2400,
+        status: ProposalStatus::Pending,
+        created_at: env.ledger().timestamp(),
+    };
+    env.as_contract(&contract.address, || {
+        env.storage()
+            .persistent()
+            .set(&DataKey::RevisionProposal(job_id), &forged);
+    });
+
+    let result = contract.try_accept_revision(&client_addr, &job_id);
+    assert_eq!(result, Err(Ok(EscrowError::RevisionBelowDisbursedAmount)));
+}
+
+#[test]
 fn test_propose_revision_new_total_equals_sum_of_milestones() {
     let env = Env::default();
     env.mock_all_auths();
