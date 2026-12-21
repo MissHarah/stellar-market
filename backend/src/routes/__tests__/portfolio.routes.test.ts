@@ -146,4 +146,12 @@ describe("PUT /api/portfolio/reorder", () => {
     const res = await request(app).put("/api/portfolio/reorder").set(auth()).send({ ids: ["a", "b"] });
     expect(res.status).toBe(500);
   });
+
+  it("returns 403 when findMany returns fewer items than ids (ownership mismatch)", async () => {
+    // Only one of the two ids belongs to the user
+    mockPortfolio.findMany.mockResolvedValue([{ id: "a" }]);
+    const res = await request(app).put("/api/portfolio/reorder").set(auth()).send({ ids: ["a", "b"] });
+    expect(res.status).toBe(403);
+    expect(mockPrismaClient.$transaction).not.toHaveBeenCalled();
+  });
 });
