@@ -4337,7 +4337,11 @@ impl EscrowContract {
                     Some(new_ms) if new_ms.amount < sub.amount => {
                         // Scale proportionally: new_sub = sub.amount * new_ms.amount / old_ms.amount.
                         // old_ms.amount > 0 is guaranteed by milestone validation at creation/propose time.
-                        let new_sub_amount = (sub.amount * new_ms.amount) / old_ms.amount;
+                        // Use checked_mul to avoid i128 overflow before the division.
+                        let new_sub_amount = sub.amount
+                            .checked_mul(new_ms.amount)
+                            .ok_or(EscrowError::ValueOverflow)?
+                            / old_ms.amount;
                         sub.amount = new_sub_amount;
                         env.storage().persistent().set(&sub_key, &sub);
                         env.storage().persistent().extend_ttl(
@@ -5184,8 +5188,14 @@ impl EscrowContract {
         Ok(())
     }
 
-    /// Restore an archived escrow entry.
-    /// Bumps the TTL to keep the escrow active.
+    /// Extend the TTL of a currently-live (non-archived) escrow entry.
+    ///
+    /// This function does **not** restore a truly archived entry. Once a persistent
+    /// entry's TTL reaches zero the ledger removes it from live state; recovering it
+    /// requires an out-of-contract `RestoreFootprintOp` host operation before this
+    /// function can be called again.
+    ///
+    /// Returns `JobNotFound` when the entry is absent (already archived or never created).
     pub fn restore_escrow(env: Env, job_id: u64) -> Result<(), EscrowError> {
         let key = DataKey::Job(job_id);
 

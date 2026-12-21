@@ -230,6 +230,11 @@ fn test_dispute_resolved_for_freelancer() {
     // Initialize dispute contract with mock reputation
     dispute_client.initialize(&admin, &mock_rep_id, &0, &escrow_id);
 
+    // Populate the arbitrator pool so raise_dispute can assign 3 arbitrators.
+    for _ in 0..5 {
+        dispute_client.add_arbitrator(&admin, &Address::generate(&env));
+    }
+
     // Create and fund job
     let milestones = vec![
         &env,
@@ -272,26 +277,24 @@ fn test_dispute_resolved_for_freelancer() {
     assert_eq!(dispute.status, DisputeStatus::Open);
     assert_eq!(dispute.job_id, job_id);
 
-    // Three independent voters cast votes (majority for freelancer)
-    let voter1 = Address::generate(&env);
-    let voter2 = Address::generate(&env);
-    let voter3 = Address::generate(&env);
+    // Use the arbitrators actually assigned to this dispute.
+    let assigned = dispute_client.get_assigned_arbitrators(&dispute_id_val);
 
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter1,
+        &assigned.get(0).unwrap(),
         &VoteChoice::Freelancer,
         &String::from_str(&env, "Work looks good to me"), &0);
 
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter2,
+        &assigned.get(1).unwrap(),
         &VoteChoice::Freelancer,
         &String::from_str(&env, "Freelancer delivered as promised"), &0);
 
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter3,
+        &assigned.get(2).unwrap(),
         &VoteChoice::Client,
         &String::from_str(&env, "Some issues with quality"), &0);
 
@@ -339,6 +342,11 @@ fn test_dispute_resolved_for_client() {
     // Initialize dispute contract with mock reputation
     dispute_client.initialize(&admin, &mock_rep_id, &0, &escrow_id);
 
+    // Populate the arbitrator pool so raise_dispute can assign 3 arbitrators.
+    for _ in 0..5 {
+        dispute_client.add_arbitrator(&admin, &Address::generate(&env));
+    }
+
     // Create job with multiple milestones
     let milestones = vec![
         &env,
@@ -375,26 +383,24 @@ fn test_dispute_resolved_for_client() {
         &None,
     );
 
-    // Voters side with client
-    let voter1 = Address::generate(&env);
-    let voter2 = Address::generate(&env);
-    let voter3 = Address::generate(&env);
+    // Use the arbitrators actually assigned to this dispute.
+    let assigned = dispute_client.get_assigned_arbitrators(&dispute_id_val);
 
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter1,
+        &assigned.get(0).unwrap(),
         &VoteChoice::Client,
         &String::from_str(&env, "Work incomplete"), &0);
 
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter2,
+        &assigned.get(1).unwrap(),
         &VoteChoice::Client,
         &String::from_str(&env, "Client is right"), &0);
 
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter3,
+        &assigned.get(2).unwrap(),
         &VoteChoice::Freelancer,
         &String::from_str(&env, "Looks ok to me"), &0);
 
@@ -587,6 +593,11 @@ fn test_dispute_with_all_milestones_approved() {
     // Initialize dispute contract with mock reputation
     dispute_client.initialize(&admin, &mock_rep_id, &0, &escrow_id);
 
+    // Populate the arbitrator pool so raise_dispute can assign 3 arbitrators.
+    for _ in 0..5 {
+        dispute_client.add_arbitrator(&admin, &Address::generate(&env));
+    }
+
     let milestones = vec![&env, (String::from_str(&env, "Work"), 2_000_i128, DEADLINE)];
 
     let job_id = escrow_client.create_job(
@@ -615,23 +626,21 @@ fn test_dispute_with_all_milestones_approved() {
     );
 
     // Vote and resolve for freelancer (so they get the funds)
-    let voter1 = Address::generate(&env);
-    let voter2 = Address::generate(&env);
-    let voter3 = Address::generate(&env);
+    let assigned = dispute_client.get_assigned_arbitrators(&dispute_id_val);
 
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter1,
+        &assigned.get(0).unwrap(),
         &VoteChoice::Freelancer,
         &String::from_str(&env, "Vote 1"), &0);
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter2,
+        &assigned.get(1).unwrap(),
         &VoteChoice::Freelancer,
         &String::from_str(&env, "Vote 2"), &0);
     dispute_client.cast_vote(
         &dispute_id_val,
-        &voter3,
+        &assigned.get(2).unwrap(),
         &VoteChoice::Client,
         &String::from_str(&env, "Vote 3"), &0);
 

@@ -1,8 +1,8 @@
 # Fix Summary: Dispute Tally O(1) Implementation (#661)
-
+ 
 ## Issues Addressed
 
-Based on maintainer feedback, the following compilation errors were fixed:
+Based on maintainer feedback, the following compilation errors were fixed :
 
 ### 1. Duplicate `get_assigned_arbitrators` Function
 **Problem:** The function was defined twice in the contract (lines 1610 and 1849).

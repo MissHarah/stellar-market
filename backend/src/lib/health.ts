@@ -31,27 +31,19 @@ export async function getHealthStatus(
     horizonListener: getHorizonListenerHealth(),
   };
 
-  try {
-    await prisma.$queryRawUnsafe("SELECT 1");
-  } catch {
-    checks.database = "error";
-  }
+  // Run all three checks concurrently so a slow dependency doesn't delay the others (#1957).
+  const [dbResult, redisResult, rpcResult] = await Promise.allSettled([
+    prisma.$queryRawUnsafe("SELECT 1"),
+    (async () => {
+      if (!RedisClient.isRedisConnected()) await RedisClient.connect();
+      await RedisClient.getInstance().ping();
+    })(),
+    new rpc.Server(config.stellar.rpcUrl).getHealth(),
+  ]);
 
-  try {
-    if (!RedisClient.isRedisConnected()) {
-      await RedisClient.connect();
-    }
-    await RedisClient.getInstance().ping();
-  } catch {
-    checks.redis = "error";
-  }
-
-  try {
-    const server = new rpc.Server(config.stellar.rpcUrl);
-    await server.getHealth();
-  } catch {
-    checks.sorobanRpc = "error";
-  }
+  if (dbResult.status === "rejected") checks.database = "error";
+  if (redisResult.status === "rejected") checks.redis = "error";
+  if (rpcResult.status === "rejected") checks.sorobanRpc = "error";
 
   // Database, Redis, and Soroban RPC are critical; horizon listener "down" is also critical
   const criticalHealthy =
