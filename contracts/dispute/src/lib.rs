@@ -66,6 +66,10 @@ pub enum DisputeError {
     EvidenceCapReached = 28,
     DuplicateEvidence = 29,
     InvalidVoteChoice = 30,
+    /// A second owner tried to delegate to a delegate that already has an active
+    /// `DelegationOwner` entry for this job.  Each delegate may represent at most
+    /// one owner per dispute.
+    DelegateAlreadyOwned = 31,
 }
 
 #[contracttype]
@@ -2228,10 +2232,18 @@ impl DisputeContract {
             }
         }
 
+        // Guard against two different owners delegating to the same address for the
+        // same job.  Without this check the second `delegate_vote` would silently
+        // overwrite `DelegationOwner(delegate, job_id)`, cutting the first owner out
+        // of any `cast_vote` stake resolution.
+        let owner_key = DataKey::DelegationOwner(delegate.clone(), job_id);
+        if env.storage().persistent().has(&owner_key) {
+            return Err(DisputeError::DelegateAlreadyOwned);
+        }
+
         env.storage().persistent().set(&del_key, &delegate);
         bump_vote_delegation_ttl(&env, &owner, job_id);
 
-        let owner_key = DataKey::DelegationOwner(delegate.clone(), job_id);
         env.storage().persistent().set(&owner_key, &owner);
         bump_delegation_owner_ttl(&env, &delegate, job_id);
 
