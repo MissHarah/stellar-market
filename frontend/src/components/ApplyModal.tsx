@@ -27,6 +27,26 @@ const MIN_PROPOSAL_LENGTH = 20;
 const MAX_PROPOSAL_LENGTH = 2000;
 const PROPOSAL_WARN_THRESHOLD = 1800;
 
+/**
+ * Strips markdown formatting syntax from a proposal, preserving the inner
+ * text. Used by both the live character counter and validate()/isFormValid()
+ * so they can never disagree on the displayed vs accepted length.
+ */
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, "$1") // Bold: **text**
+    .replace(/\*([^*]+)\*/g, "$1")     // Italic: *text*
+    .replace(/__([^_]+)__/g, "$1")     // Bold: __text__
+    .replace(/_([^_]+)_/g, "$1")       // Italic: _text_
+    .replace(/~~([^~]+)~~/g, "$1")     // Strikethrough: ~~text~~
+    .replace(/`([^`]+)`/g, "$1")       // Inline code: `text`
+    .replace(/^>\s+/gm, "")            // Blockquote: > text
+    .replace(/^#{1,6}\s+/gm, "")       // Headers: # text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // Links: [text](url)
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1") // Images: ![alt](url)
+    .trim();
+}
+
 interface ApplyModalProps {
   job: Job;
   isOpen: boolean;
@@ -78,18 +98,7 @@ export default function ApplyModal({
     const errors: Record<string, string> = {};
     // Count actual text length without stripping ordinary punctuation
     // Only remove markdown-specific formatting (bold, italic, strikethrough, etc.)
-    const plainText = proposal
-      .replace(/\*\*([^*]+)\*\*/g, "$1") // Bold: **text**
-      .replace(/\*([^*]+)\*/g, "$1")     // Italic: *text*
-      .replace(/__([^_]+)__/g, "$1")     // Bold: __text__
-      .replace(/_([^_]+)_/g, "$1")       // Italic: _text_
-      .replace(/~~([^~]+)~~/g, "$1")     // Strikethrough: ~~text~~
-      .replace(/`([^`]+)`/g, "$1")       // Inline code: `text`
-      .replace(/^>\s+/gm, "")            // Blockquote: > text
-      .replace(/^#{1,6}\s+/gm, "")       // Headers: # text
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // Links: [text](url)
-      .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1") // Images: ![alt](url)
-      .trim();
+    const plainText = stripMarkdown(proposal);
 
     if (!proposal.trim()) {
       errors.proposal = "Cover letter is required.";
@@ -114,18 +123,7 @@ export default function ApplyModal({
 
   const isFormValid = useCallback((): boolean => {
     // Count actual text length without stripping ordinary punctuation
-    const plainText = proposal
-      .replace(/\*\*([^*]+)\*\*/g, "$1")
-      .replace(/\*([^*]+)\*/g, "$1")
-      .replace(/__([^_]+)__/g, "$1")
-      .replace(/_([^_]+)_/g, "$1")
-      .replace(/~~([^~]+)~~/g, "$1")
-      .replace(/`([^`]+)`/g, "$1")
-      .replace(/^>\s+/gm, "")
-      .replace(/^#{1,6}\s+/gm, "")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-      .trim();
+    const plainText = stripMarkdown(proposal);
     if (!plainText || plainText.length < MIN_PROPOSAL_LENGTH || plainText.length > MAX_PROPOSAL_LENGTH) return false;
     if (!bidAmount || bidAmount <= 0) return false;
     const duration = getEstimatedDuration();
@@ -173,7 +171,7 @@ export default function ApplyModal({
 
   if (!isOpen) return null;
 
-  const plainTextLength = proposal.replace(/[#*_~`>\-\[\]()!|]/g, "").trim().length;
+  const plainTextLength = stripMarkdown(proposal).length;
 
   return (
     <div

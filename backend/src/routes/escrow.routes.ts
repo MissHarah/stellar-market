@@ -21,6 +21,8 @@ const prisma = new PrismaClient();
 const STROOPS_PER_XLM = 10_000_000;
 /** Default tolerated downside deviation for funding parity: 2%. */
 const DEFAULT_MAX_SLIPPAGE_BPS = 200;
+/** Server-enforced ceiling for client-supplied tolerance: 5%. */
+const MAX_ALLOWED_SLIPPAGE_BPS = 500;
 const indexerCursorState: {
   cursor: string | null;
   updatedAt: string;
@@ -126,7 +128,10 @@ router.post("/init-fund", authenticate, walletSourceGuard, asyncHandler(async (r
     ? 0n
     : BigInt(Math.round(job.budget * STROOPS_PER_XLM));
   const slippageBps =
-    typeof maxSlippageBps === "number" && maxSlippageBps >= 0 && maxSlippageBps <= 10_000
+    typeof maxSlippageBps === "number" &&
+    Number.isFinite(maxSlippageBps) &&
+    maxSlippageBps >= 0 &&
+    maxSlippageBps <= MAX_ALLOWED_SLIPPAGE_BPS
       ? Math.floor(maxSlippageBps)
       : DEFAULT_MAX_SLIPPAGE_BPS;
 

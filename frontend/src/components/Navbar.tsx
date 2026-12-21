@@ -37,6 +37,7 @@ import { useWallet, truncateAddress } from "@/context/WalletContext";
 import { useWalletBalance } from "@/hooks/useWalletBalance";
 import { useSocket } from "@/context/SocketContext";
 import { useAuth } from "@/context/AuthContext";
+import { setToken } from "@/lib/authToken";
 import { usePathname, useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
@@ -269,7 +270,7 @@ function WalletBalanceDisplay() {
       return;
     }
     if (result.token) {
-      localStorage.setItem("stellarmarket_jwt", result.token);
+      setToken(result.token);
     }
     await refreshUser();
     toast.success("Wallet linked to your account.");

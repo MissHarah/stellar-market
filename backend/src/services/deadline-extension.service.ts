@@ -154,14 +154,8 @@ export class DeadlineExtensionService {
       throw createError("Extension request not found", 404);
     }
 
-    if (extensionRequest.status !== DeadlineExtensionStatus.PENDING) {
-      throw createError(
-        `Cannot approve extension request with status: ${extensionRequest.status}`,
-        400,
-      );
-    }
-
-    // Validate approver is a job participant
+    // Validate approver is a job participant (needed before the status check
+    // so we know which single-approved state is permissible for this caller)
     const job = extensionRequest.job;
     const isClient = job.clientId === approverId;
     const isFreelancer = job.freelancerId === approverId;
@@ -170,6 +164,24 @@ export class DeadlineExtensionService {
       throw createError(
         "Only job participants can approve extension requests",
         403,
+      );
+    }
+
+    // Allow approval when:
+    //   - status is PENDING (neither party has approved yet)
+    //   - status is APPROVED_BY_CLIENT and the caller is the freelancer (second approval)
+    //   - status is APPROVED_BY_FREELANCER and the caller is the client (second approval)
+    // Reject any other status (REJECTED, APPROVED_BY_BOTH, etc.)
+    const { status } = extensionRequest;
+    const canApprove =
+      status === DeadlineExtensionStatus.PENDING ||
+      (status === DeadlineExtensionStatus.APPROVED_BY_CLIENT && isFreelancer) ||
+      (status === DeadlineExtensionStatus.APPROVED_BY_FREELANCER && isClient);
+
+    if (!canApprove) {
+      throw createError(
+        `Cannot approve extension request with status: ${status}`,
+        400,
       );
     }
 

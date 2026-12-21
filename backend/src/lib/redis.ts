@@ -46,7 +46,16 @@ class RedisClient {
 
   public static async connect(): Promise<void> {
     const client = RedisClient.getInstance();
-    if (!client.status || client.status === "end") {
+    // lazyConnect clients start in "wait", so an explicit connect is required
+    // before callers can rely on the connection being established. Guard out
+    // statuses where a connection is already live or in progress to avoid a
+    // double connect.
+    if (
+      !client.status ||
+      client.status === "wait" ||
+      client.status === "close" ||
+      client.status === "end"
+    ) {
       await client.connect();
     }
   }
