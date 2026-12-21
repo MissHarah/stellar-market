@@ -5,6 +5,7 @@ jest.mock("@prisma/client", () => {
   const mockPrisma = {
     job: { count: jest.fn().mockResolvedValue(3) },
     user: { count: jest.fn().mockResolvedValue(2) },
+    $queryRaw: jest.fn().mockResolvedValue([]),
   };
   return { PrismaClient: jest.fn(() => mockPrisma) };
 });

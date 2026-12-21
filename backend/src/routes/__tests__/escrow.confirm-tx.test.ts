@@ -24,6 +24,7 @@ jest.mock("../../middleware/auth", () => ({
     next();
   }),
   walletSourceGuard: jest.fn((_req, _res, next) => next()),
+  requireAdmin: jest.fn((_req, _res, next) => next()),
 }));
 
 // ── Contract service mock ─────────────────────────────────────────────────────

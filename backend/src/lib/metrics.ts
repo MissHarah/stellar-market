@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import prometheus from "prom-client";
 
-const register = new prometheus.Registry();
+export const register = new prometheus.Registry();
 
 prometheus.collectDefaultMetrics({ register });
 

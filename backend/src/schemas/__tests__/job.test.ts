@@ -2,13 +2,14 @@ import { createJobSchema } from "../job";
 import { config } from "../../config";
 
 describe("createJobSchema", () => {
+  // Keep this fixture future-proof: deadline validation compares against the real clock.
   const validJob = {
     title: "Build Stellar escrow flow",
     description: "Implement backend validation for escrow initialization and job creation.",
     budget: 500,
     skills: ["TypeScript"],
     category: "Development",
-    deadline: "2026-03-01T00:00:00Z",
+    deadline: new Date(Date.now() + 30 * 86400000).toISOString(),
   };
 
   it("requires deadline", () => {
