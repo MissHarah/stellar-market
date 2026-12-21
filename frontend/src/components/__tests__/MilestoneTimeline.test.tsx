@@ -53,7 +53,7 @@ describe("MilestoneTimeline draft persistence", () => {
 
   test("saves milestone submission draft to localStorage within two seconds", async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    const draftKey = getMilestoneDraftKey("job-1", 0);
+    const draftKey = getMilestoneDraftKey("job-1", baseMilestone.id);
 
     renderTimeline();
 
@@ -81,7 +81,7 @@ describe("MilestoneTimeline draft persistence", () => {
 
   test("restores a saved draft on remount with a visible banner", async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    const draftKey = getMilestoneDraftKey("job-1", 0);
+    const draftKey = getMilestoneDraftKey("job-1", baseMilestone.id);
 
     const firstRender = renderTimeline();
     await user.click(screen.getByRole("button", { name: /submit milestone/i }));
@@ -101,7 +101,7 @@ describe("MilestoneTimeline draft persistence", () => {
   });
 
   test("clears the draft after the milestone is submitted successfully", () => {
-    const draftKey = getMilestoneDraftKey("job-1", 0);
+    const draftKey = getMilestoneDraftKey("job-1", baseMilestone.id);
     window.localStorage.setItem(
       draftKey,
       JSON.stringify({
