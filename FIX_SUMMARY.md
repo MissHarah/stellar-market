@@ -1,5 +1,5 @@
 # Fix Summary: Dispute Tally O(1) Implementation (#661)
-
+ 
 ## Issues Addressed
 
 Based on maintainer feedback, the following compilation errors were fixed:
