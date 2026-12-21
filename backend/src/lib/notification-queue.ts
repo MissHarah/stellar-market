@@ -38,7 +38,7 @@ export const notificationQueue = new Queue<NotificationJobData, void, string>("n
     attempts: 3,
     backoff: { type: "exponential", delay: 1000 },
     removeOnComplete: 500,
-    removeOnFail: false,
+    removeOnFail: { count: 100 },
   },
 });
 

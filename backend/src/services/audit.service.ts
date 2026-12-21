@@ -225,6 +225,28 @@ async function acquireDrainLock(token: string): Promise<boolean> {
   }
 }
 
+/**
+ * Extend the lock TTL back to LOCK_TTL_MS if this worker still owns it (#1954).
+ * Returns false when ownership was lost (lock expired and re-taken by another instance),
+ * signalling the caller to abort the current drain pass.
+ */
+async function renewDrainLock(token: string): Promise<boolean> {
+  if (!redisReady()) return true;
+  try {
+    const renewed = await RedisClient.getInstance().eval(
+      "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end",
+      1,
+      LOCK_KEY,
+      token,
+      String(LOCK_TTL_MS),
+    );
+    return renewed === 1;
+  } catch (error) {
+    logger.warn({ err: error }, "Audit outbox: drain lock renew failed");
+    return true; // fail open to avoid stalling auditing on a Redis hiccup
+  }
+}
+
 /** Release the lock, but only if we still own it (a token check via Lua so a
  *  lock that already expired and was re-taken by another worker isn't dropped). */
 async function releaseDrainLock(token: string): Promise<void> {
@@ -328,6 +350,14 @@ export const AuditService = {
       locked = await acquireDrainLock(lockToken);
       if (!locked) return; // another instance is draining this pass.
       for (let i = 0; i < DRAIN_BATCH_LIMIT; i++) {
+        // Renew every 10 items so a slow batch cannot outlast the 30s lock TTL (#1954).
+        if (i > 0 && i % 10 === 0) {
+          const stillOwned = await renewDrainLock(lockToken);
+          if (!stillOwned) {
+            logger.warn("Audit outbox: drain lock expired mid-batch; aborting pass");
+            break;
+          }
+        }
         const item = await dequeue();
         if (!item) break;
         try {
