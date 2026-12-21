@@ -38,7 +38,7 @@ export const notificationQueue = new Queue<NotificationJobData, void, string>("n
     attempts: 3,
     backoff: { type: "exponential", delay: 1000 },
     removeOnComplete: 500,
-    removeOnFail: false,
+    removeOnFail: { count: 100 },
   },
 });
 
@@ -119,24 +119,36 @@ export function startNotificationWorker(
         throw error;
       }
 
-      const isOnline = await getSocketEmitter(userId);
-      if (isOnline) {
-        const notification = await prisma.notification.findUnique({
-          where: { id: notificationId },
-        });
-        if (notification) {
-          emitToUser(userId, "notification:new", notification);
-          logger.info({ userId, notificationId, type: job.data.type }, "Notification delivered via socket");
+      // Wrap the online-presence check in its own try/catch so a transient
+      // Redis error here does NOT propagate out of the job processor.
+      // Without this, BullMQ would retry the whole job and re-invoke
+      // deliverExternalNotification even though it already succeeded above.
+      try {
+        const isOnline = await getSocketEmitter(userId);
+        if (isOnline) {
+          const notification = await prisma.notification.findUnique({
+            where: { id: notificationId },
+          });
+          if (notification) {
+            emitToUser(userId, "notification:new", notification);
+            logger.info({ userId, notificationId, type: job.data.type }, "Notification delivered via socket");
+          }
+        } else {
+          await prisma.pendingNotification.create({
+            data: {
+              userId,
+              notificationId,
+              priority: job.data.priority,
+            },
+          });
+          logger.info({ userId, notificationId }, "User offline — notification queued for reconnect");
         }
-      } else {
-        await prisma.pendingNotification.create({
-          data: {
-            userId,
-            notificationId,
-            priority: job.data.priority,
-          },
-        });
-        logger.info({ userId, notificationId }, "User offline — notification queued for reconnect");
+      } catch (presenceError) {
+        // Presence check failed (e.g. transient Redis error). The external
+        // notification was already delivered and marked sent, so we log and
+        // continue rather than rethrowing — a rethrow would cause BullMQ to
+        // retry the job and re-send the email.
+        logger.warn({ userId, notificationId, err: presenceError }, "Presence check failed after successful delivery — skipping socket emit");
       }
     },
     {

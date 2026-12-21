@@ -35,12 +35,12 @@ describe("logError", () => {
   });
 
   describe("console output", () => {
-    it('defaults the context label to "Error" when no context is given', () => {
+    it('defaults the context label to "unknown" when no context is given', () => {
       const error = new Error("boom");
 
       logError(error);
 
-      expect(consoleErrorSpy).toHaveBeenCalledWith("[Error]:", error);
+      expect(consoleErrorSpy).toHaveBeenCalledWith("[unknown]:", error);
     });
 
     it("uses the provided context as the label", () => {

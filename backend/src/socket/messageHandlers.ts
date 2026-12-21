@@ -16,12 +16,13 @@ const sendMessageRateLimits = new Map<string, { count: number; resetAt: number }
 
 // Entries are only ever set/mutated above, never removed, so without a sweep every
 // distinct sender who has ever messaged leaks one entry for the process lifetime.
-setInterval(() => {
+// The handle is stored so tests and graceful shutdown can clear it (#1956).
+export const rateLimitSweepInterval = setInterval(() => {
   const now = Date.now();
   for (const [senderId, entry] of sendMessageRateLimits) {
     if (entry.resetAt <= now) sendMessageRateLimits.delete(senderId);
   }
-}, RATE_LIMIT_SWEEP_INTERVAL_MS);
+}, RATE_LIMIT_SWEEP_INTERVAL_MS).unref();
 
 function checkSendMessageRateLimit(senderId: string): { ok: boolean; retryAfter?: number; error?: string } {
   const now = Date.now();
@@ -105,6 +106,15 @@ export function registerMessageHandlers(
           });
 
           if (existing) {
+            // Only return the cached message if it actually belongs to this sender.
+            // A clientId collision with another user's message must not leak that
+            // message's content (IDOR).
+            if (existing.senderId !== senderId || existing.receiverId !== receiverId) {
+              const error = "Idempotency key conflict.";
+              socket.emit("error", { message: error });
+              ack?.({ ok: false, error });
+              return;
+            }
             ack?.({ ok: true, message: existing });
             return;
           }
